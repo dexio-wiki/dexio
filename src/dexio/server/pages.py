@@ -49,6 +49,8 @@ def key_prompt(token: str) -> str:
 # Since then Grok Bot's desktop app has gained Add a custom connector at the bottom of
 # Connect apps (docs.grok.com/grok-bot/computer-and-apps, checked 2026-12-07); adding the
 # server from chat still works, so the message stays.
+# Its maker now calls itself SpaceXSI (grok.com's footer: SpaceX Super Intelligence LLC;
+# docs.grok.com is "SpaceXSI Docs"), so the tile says that, not xAI (2026-12-07).
 # Cursor has been Grok Build since 2026-11-30 (grok.com/news/cursor-is-now-grok-build).
 # Something else's grey line names it as "Codex, Grok Build, others": with "and others"
 # it wraps on the graph screen's 249px tiles, and ais.CSS keeps grey lines to one line.
@@ -57,7 +59,7 @@ CLIENTS = {
     "openclaw": ("OpenClaw", "open source", "token"),
     "hermes": ("Hermes", "from Nous Research", "token"),
     "muse": ("Muse", "from Meta", "token"),
-    "grok-bot": ("Grok Bot", "from xAI", "token"),
+    "grok-bot": ("Grok Bot", "from SpaceXSI", "token"),
     "claude": ("Claude", "claude.ai and the app", "oauth"),
     "chatgpt": ("ChatGPT", "chatgpt.com", "oauth"),
     "other": ("Something else", "Codex, Grok Build, others", "token"),
