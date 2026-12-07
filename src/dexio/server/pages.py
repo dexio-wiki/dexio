@@ -46,6 +46,12 @@ def key_prompt(token: str) -> str:
 # (forum.cursor.com/t/grokbot-custom-connectors/169965, 2026-08-30) says a custom
 # MCP server is added from chat. So Grok Bot sets itself up from the message like
 # the other agents (Forrest, 2026-09-28).
+# Since then Grok Bot's desktop app has gained Add a custom connector at the bottom of
+# Connect apps (docs.grok.com/grok-bot/computer-and-apps, checked 2026-12-07); adding the
+# server from chat still works, so the message stays.
+# Cursor has been Grok Build since 2026-11-30 (grok.com/news/cursor-is-now-grok-build).
+# Something else's grey line names it as "Codex, Grok Build, others": with "and others"
+# it wraps on the graph screen's 249px tiles, and ais.CSS keeps grey lines to one line.
 CLIENTS = {
     "claude-code": ("Claude Code", "in a terminal", "token"),
     "openclaw": ("OpenClaw", "open source", "token"),
@@ -54,7 +60,7 @@ CLIENTS = {
     "grok-bot": ("Grok Bot", "from xAI", "token"),
     "claude": ("Claude", "claude.ai and the app", "oauth"),
     "chatgpt": ("ChatGPT", "chatgpt.com", "oauth"),
-    "other": ("Something else", "Codex, Cursor and others", "token"),
+    "other": ("Something else", "Codex, Grok Build, others", "token"),
 }
 # How the page refers to the one picked, where the tile's name would read oddly.
 CALL = {"other": "your agent"}
