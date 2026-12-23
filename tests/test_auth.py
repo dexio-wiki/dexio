@@ -73,6 +73,14 @@ def test_session_expires():
     assert auth.read_session(key, old) is None
 
 
+def test_session_idle_window_is_30_days():
+    key = b"k" * 32
+    assert auth.SESSION_MAX_AGE == 30 * 24 * 3600
+    assert auth.SESSION_RENEW_AFTER == 24 * 3600
+    recent = auth.issue_session(key, "a@example.com", now=time.time() - 29 * 86400)
+    assert auth.read_session(key, recent) == "a@example.com"
+
+
 # ---- http --------------------------------------------------------------
 @pytest.fixture
 def client(tmp_path, monkeypatch):
@@ -241,6 +249,75 @@ def test_cli_password_reset_also_ends_sessions(conn):
     auth.set_password(conn, "a@example.com", "second-password-222")
     assert not auth.session_is_current(conn, *claims)
     assert not auth.session_is_current(conn, "ghost@example.com", time.time())
+
+
+# ---- sliding sessions --------------------------------------------------
+# Forrest, 2026-12-23: a fixed sign-out 14 days after sign-in, however active,
+# "is a bad user experience". Sessions renew while in use and end after 30 idle days.
+HTML = {"accept": "text/html"}
+
+
+def _aged(client, seconds, email=ADMIN):
+    return auth.issue_session(auth.secret_key(client.app.state.conn), email,
+                              now=time.time() - seconds)
+
+
+def _session_cookies(r):
+    return [c for c in r.headers.get_list("set-cookie")
+            if c.startswith(auth.SESSION_COOKIE + "=")]
+
+
+def test_session_older_than_a_day_renews_on_use(client):
+    old = _aged(client, 2 * 86400)
+    r = client.get("/", headers=HTML, cookies={auth.SESSION_COOKIE: old})
+    assert r.status_code == 200
+    [header] = _session_cookies(r)
+    for attr in (f"Max-Age={auth.SESSION_MAX_AGE}", "HttpOnly", "Path=/",
+                 "SameSite=lax", "Secure"):
+        assert attr in header
+    fresh = r.cookies.get(auth.SESSION_COOKIE)
+    assert fresh and fresh != old
+    email, iat = auth.read_session_claims(auth.secret_key(client.app.state.conn), fresh)
+    assert email == ADMIN and time.time() - iat < 60
+    again = client.get("/", headers=HTML, cookies={auth.SESSION_COOKIE: fresh})
+    assert again.status_code == 200 and not _session_cookies(again)
+
+
+def test_fresh_session_is_not_renewed(client):
+    r = client.get("/", headers=HTML, cookies={auth.SESSION_COOKIE: _aged(client, 3600)})
+    assert r.status_code == 200 and not _session_cookies(r)
+
+
+def test_logout_and_login_win_over_renewal(client):
+    old = _aged(client, 2 * 86400)
+    out = client.post("/logout", cookies={auth.SESSION_COOKIE: old})
+    [header] = _session_cookies(out)
+    assert "Max-Age=0" in header
+    r = client.post("/login", data={"email": ADMIN, "password": PW},
+                    cookies={auth.SESSION_COOKIE: old})
+    assert len(_session_cookies(r)) == 1
+
+
+def test_session_from_before_password_change_is_not_renewed(client):
+    old = _aged(client, 3 * 86400)
+    auth.set_password(client.app.state.conn, ADMIN, NEW_PW)
+    r = client.get("/", headers=HTML, cookies={auth.SESSION_COOKIE: old})
+    assert r.status_code == 303 and not _session_cookies(r)
+
+
+def test_expired_tampered_or_ghost_session_is_not_renewed(client):
+    expired = _aged(client, auth.SESSION_MAX_AGE + 10)
+    ghost = _aged(client, 2 * 86400, email="ghost@example.com")
+    body, _, sig = _aged(client, 2 * 86400).partition(".")
+    tampered = body + "." + sig[::-1]
+    for cookie in (expired, ghost, tampered):
+        r = client.get("/", headers=HTML, cookies={auth.SESSION_COOKIE: cookie})
+        assert r.status_code == 303 and not _session_cookies(r)
+
+
+def test_publicly_cacheable_response_is_not_renewed(client):
+    r = client.get("/robots.txt", cookies={auth.SESSION_COOKIE: _aged(client, 2 * 86400)})
+    assert "public" in r.headers["cache-control"] and not _session_cookies(r)
 
 
 def test_existing_users_table_gains_the_column(tmp_path):

@@ -56,7 +56,13 @@ SCRYPT_P = 1
 # raises "memory limit exceeded" unless maxmem is raised to match.
 SCRYPT_MAXMEM = 128 * SCRYPT_N * SCRYPT_R * 2
 SESSION_COOKIE = "dexio_session"
-SESSION_MAX_AGE = 14 * 24 * 3600
+# The idle window: a web session ends after 30 days with no visit, the same
+# window an agent's OAuth refresh token gets.
+SESSION_MAX_AGE = 30 * 24 * 3600
+# A signed-in request whose cookie is older than this gets a fresh one, so the
+# 30 days count from the last visit, not the sign-in. Daily keeps Set-Cookie off
+# almost every response.
+SESSION_RENEW_AFTER = 24 * 3600
 
 
 # ---- passwords ---------------------------------------------------------

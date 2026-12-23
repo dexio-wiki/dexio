@@ -57,7 +57,7 @@ def server(tmp_path_factory):
     db.commit_pages(conn, db.wiki_key(db.default_workspace(conn)),
                     {p: db.make_page(p, t) for p, t in PAGES.items()},
                     source="test", author="fleet", op="push", is_push=True)
-    yield {"base": base, "fleet": fleet}
+    yield {"base": base, "fleet": fleet, "conn": conn}
     srv.should_exit = True
     t.join(timeout=5)
 
@@ -97,6 +97,29 @@ def test_rejects_missing_or_bad_token(server):
     r = httpx.post(f"{server['base']}/mcp", json={}, headers={"Authorization": "Bearer nope"})
     assert r.status_code == 401
     assert "bearer" in r.headers["www-authenticate"].lower()
+
+
+def test_session_renewal_leaves_mcp_streaming_alone(server):
+    """Session renewal wraps every request, /mcp included. A day-old browser
+    cookie riding along on an agent's streamed MCP session changes nothing."""
+    from dexio.server import auth
+    conn = server["conn"]
+    auth.create_user(conn, "renew@example.com", "renew-password-123")
+    old = auth.issue_session(auth.secret_key(conn), "renew@example.com",
+                             now=time.time() - 2 * 86400)
+    cookie = f"{auth.SESSION_COOKIE}={old}"
+    r = httpx.post(f"{server['base']}/mcp", json={}, headers={"Cookie": cookie})
+    assert r.status_code == 401                       # bearer auth still comes first
+    assert r.headers.get("set-cookie", "").startswith(auth.SESSION_COOKIE + "=")
+
+    async def go():
+        headers = {"Authorization": f"Bearer {server['fleet']}", "Cookie": cookie}
+        async with httpx2.AsyncClient(headers=headers) as hc:
+            async with streamable_http_client(f"{server['base']}/mcp", http_client=hc) as streams:
+                async with ClientSession(streams[0], streams[1]) as s:
+                    await s.initialize()
+                    return await s.call_tool("read_page", {"path": "index"})
+    assert "Index" in json.dumps(payload(asyncio.run(go())))
 
 
 def test_get_and_delete_answer_405_instead_of_hanging(server):

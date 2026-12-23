@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
@@ -192,13 +193,18 @@ def get_app(db_path: str | None = None) -> FastAPI:
                 return found["id"]
         return mine[0]["id"]
 
-    def _set_session(response: Response, email: str) -> None:
+    def _session_cookie(response: Response, email: str) -> None:
+        """The session cookie's one definition: sign-in and renewal both use it,
+        so their attributes cannot drift apart."""
         response.set_cookie(
             auth.SESSION_COOKIE, auth.issue_session(key, email),
             max_age=auth.SESSION_MAX_AGE, httponly=True, samesite="lax",
             # Caddy terminates TLS and everything is redirected to HTTPS, so
             # the cookie should never travel in the clear.
             secure=True, path="/")
+
+    def _set_session(response: Response, email: str) -> None:
+        _session_cookie(response, email)
         # Every sign-in brings the account's theme to this browser.
         pref = auth.get_theme(conn, email)
         if pref:
@@ -2508,6 +2514,61 @@ def get_app(db_path: str | None = None) -> FastAPI:
     # Last, so every route above wins; the MCP app only answers /mcp.
     app.mount("/", mcp_asgi(mcp, conn,
                             f"{issuer}/.well-known/oauth-protected-resource/mcp"))
+
+    def _renewable(headers) -> bool:
+        """Renew only when the response leaves the session alone (sign-in, a
+        password change and sign-out set or clear it themselves, and they win)
+        and is not one a shared cache may store for everyone."""
+        name = auth.SESSION_COOKIE.encode()
+        for k, v in headers:
+            k = k.lower()
+            if k == b"set-cookie" and v.split(b"=", 1)[0].strip() == name:
+                return False
+            if k == b"cache-control" and b"public" in v.lower():
+                return False
+        return True
+
+    class _RenewSession:
+        """Sliding web sessions. Forrest, 2026-12-23: signing everyone out 14 days
+        after sign-in however active they are "is a bad user experience". A request
+        whose session cookie is valid, current and over SESSION_RENEW_AFTER old gets
+        a fresh cookie on its response, so SESSION_MAX_AGE becomes an idle window.
+        Pure ASGI, not @app.middleware: it only adds a header to
+        http.response.start and never touches the body, so MCP's streamed
+        responses pass through as they are."""
+
+        def __init__(self, app):
+            self.app = app
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] != "http":
+                return await self.app(scope, receive, send)
+            from starlette.requests import HTTPConnection
+            cookie = HTTPConnection(scope).cookies.get(auth.SESSION_COOKIE, "")
+            # Signature, expiry and age first: none of them needs the database.
+            claims = auth.read_session_claims(key, cookie) if cookie else None
+            if not claims or time.time() - claims[1] < auth.SESSION_RENEW_AFTER:
+                return await self.app(scope, receive, send)
+
+            async def send_(message):
+                if message["type"] == "http.response.start":
+                    headers = list(message.get("headers") or [])
+                    try:
+                        # Checked as the response starts, after the handler ran:
+                        # a cookie from before the last password change, or for
+                        # an account that is gone, is never renewed.
+                        if _renewable(headers) and auth.session_is_current(conn, *claims):
+                            fresh = Response()
+                            _session_cookie(fresh, claims[0])
+                            headers += [(k, v) for k, v in fresh.raw_headers
+                                        if k == b"set-cookie"]
+                            message = {**message, "headers": headers}
+                    except Exception:   # renewal must never break a response
+                        log.exception("session renewal failed")
+                await send(message)
+            await self.app(scope, receive, send_)
+
+    app.add_middleware(_RenewSession)
     return app
 
 
